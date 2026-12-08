@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { EventEmitter, once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { Duplex } from "node:stream";
 import test from "node:test";
+import { searchConfig } from "../search.js";
 import { createApp, createHttpServer } from "../server.js";
 
 function client(app, initialToken = null) {
@@ -23,8 +28,7 @@ function client(app, initialToken = null) {
   };
 }
 
-async function demo(scenario = "same", model) {
-  const app = createApp(model);
+async function demo(scenario = "same", app = createApp()) {
   const aanya = client(app);
   const rohan = client(app);
   const { data: aanyaLogin } = await aanya.send("api/signin", { studentId: "aanya" });
@@ -32,7 +36,7 @@ async function demo(scenario = "same", model) {
   assert.equal(aanyaLogin.state.viewer, "aanya");
   assert.equal(rohanLogin.state.viewer, "rohan");
   const { data: state } = await aanya.send("api/scenario", { scenario });
-  return { app, aanya, rohan, state, proposalId: state.proposal.id };
+  return { app, aanya, rohan, state, proposalId: state.proposal.id, aanyaLogin, rohanLogin };
 }
 
 async function approveBoth({ aanya, rohan, proposalId }) {
@@ -54,13 +58,13 @@ test("same-course swap exchanges two full faculty sections and commits both enro
     aanya.send("api/complete", { proposalId }),
     rohan.send("api/complete", { proposalId }),
   ]);
-  const success = [first, retry].find(({ status }) => status === 200);
-  assert.ok(success);
-  assert.equal([first, retry].filter(({ status }) => status === 409).length, 1);
-  assert.equal(success.data.result.status, "completed");
-  assert.deepEqual(enrollments(success.data), { aanya: original.rohan, rohan: original.aanya });
-  assert.equal(success.data.sections["psy-b"].seats, 0);
-  assert.deepEqual(enrollments((await rohan.send("api/state")).data), enrollments(success.data));
+  assert.deepEqual([first.status, retry.status], [200, 200]);
+  assert.equal(first.data.result.status, "completed");
+  assert.deepEqual(first.data.result, retry.data.result);
+  assert.deepEqual(enrollments(first.data), { aanya: original.rohan, rohan: original.aanya });
+  assert.deepEqual(enrollments(retry.data), enrollments(first.data));
+  assert.equal(first.data.sections["psy-b"].seats, 0);
+  assert.deepEqual(enrollments((await rohan.send("api/state")).data), enrollments(first.data));
 });
 
 test("cross-code BAHUM swap changes course codes and names", async () => {
@@ -97,11 +101,14 @@ test("either student can choose an alternate with the partner's faculty", async 
 
 test("validation names the tutorial and both lab conflicts for the affected student", async () => {
   const { aanya, state, proposalId } = await demo("clash");
-  assert.equal(state.checks.aanya.reasons.length, 4);
-  assert.match(state.checks.aanya.reasons.join("\n"), /Tutorial TG2.*BCSE302/);
-  assert.match(state.checks.aanya.reasons.join("\n"), /Lab L35.*BCSE304/);
-  assert.match(state.checks.aanya.reasons.join("\n"), /Lab L36.*BCSE304/);
-  assert.deepEqual(state.checks.rohan.reasons, []);
+  const { status, data } = await aanya.send("api/check", { proposalId });
+  assert.equal(status, 200);
+  assert.deepEqual(data, state);
+  assert.equal(data.checks.aanya.reasons.length, 4);
+  assert.match(data.checks.aanya.reasons.join("\n"), /Tutorial TG2.*BCSE302/);
+  assert.match(data.checks.aanya.reasons.join("\n"), /Lab L35.*BCSE304/);
+  assert.match(data.checks.aanya.reasons.join("\n"), /Lab L36.*BCSE304/);
+  assert.deepEqual(data.checks.rohan.reasons, []);
   const result = await aanya.send("api/complete", { proposalId });
   assert.equal(result.status, 409);
   assert.deepEqual(enrollments(result.data), enrollments(state));
@@ -128,6 +135,7 @@ test("changes clear both approvals and old proposals cannot be approved or commi
   assert.notEqual(changed.data.proposal.id, proposalId);
   assert.deepEqual(changed.data.proposal.approvals, {});
   assert.equal(changed.data.proposal.targets.rohan, "psy-a");
+  assert.equal((await aanya.send("api/check", { proposalId })).status, 409);
   assert.equal((await rohan.send("api/approval", { approved: true, proposalId })).status, 409);
   assert.equal((await aanya.send("api/complete", { proposalId })).status, 409);
 });
@@ -152,6 +160,87 @@ test("third student claims a released seat and rolls back both enrollments and t
   assert.equal(retry.status, 200);
 });
 
+test("proposals, approvals and successful execution retries survive reopening the database", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "slotswap-"));
+  const options = { databasePath: join(directory, "demo.sqlite") };
+  let app;
+  t.after(() => {
+    app?.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  app = createApp({}, options);
+  const { aanya, rohan, aanyaLogin, rohanLogin, state, proposalId } = await demo("cross", app);
+  const first = await aanya.send("api/proposal", { proposalId, sectionId: "psy-alt" });
+  const alternate = await rohan.send("api/proposal", { proposalId: first.data.proposal.id, sectionId: "soc-alt" });
+  const id = alternate.data.proposal.id;
+  await approveBoth({ aanya, rohan, proposalId: id });
+  app.close();
+  app = createApp({}, options);
+
+  const resumed = client(app, aanyaLogin.token);
+  const restored = (await resumed.send("api/state")).data;
+  assert.deepEqual(enrollments(restored), enrollments(state));
+  assert.deepEqual(restored.proposal.from, enrollments(state));
+  assert.deepEqual(restored.proposal.targets, { aanya: "psy-alt", rohan: "soc-alt" });
+  assert.deepEqual(restored.proposal.approvals, { aanya: id, rohan: id });
+  const completed = await resumed.send("api/complete", { proposalId: id });
+  assert.equal(completed.status, 200);
+  assert.deepEqual(enrollments(completed.data), restored.proposal.targets);
+  app.close();
+  app = createApp({}, options);
+
+  const retry = await client(app, rohanLogin.token).send("api/complete", { proposalId: id });
+  assert.equal(retry.status, 200);
+  assert.deepEqual(retry.data.result, completed.data.result);
+  assert.deepEqual(enrollments(retry.data), enrollments(completed.data));
+});
+
+test("execution rechecks seats claimed after approval and rolls back a failed database write", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "slotswap-"));
+  const databasePath = join(directory, "demo.sqlite");
+  let app;
+  let db;
+  t.after(() => {
+    db?.close();
+    app?.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  app = createApp({}, { databasePath });
+  const workspace = await demo("alternate", app);
+  const { aanya, aanyaLogin, state, proposalId } = workspace;
+  await approveBoth(workspace);
+  db = new DatabaseSync(databasePath);
+  db.prepare("INSERT INTO enrollments VALUES (?, 'other-demo-student', 'psy-alt')").run(aanyaLogin.workspaceId);
+  const check = await aanya.send("api/check", { proposalId });
+  assert.equal(check.data.checks.aanya.seat, "full");
+  const blocked = await aanya.send("api/complete", { proposalId });
+  assert.equal(blocked.status, 409);
+  assert.deepEqual(enrollments(blocked.data), enrollments(state));
+
+  db.prepare("DELETE FROM enrollments WHERE workspace_id = ? AND student_id = 'other-demo-student'").run(aanyaLogin.workspaceId);
+  db.exec(`
+    CREATE TRIGGER fail_second_enrollment BEFORE UPDATE ON enrollments
+    WHEN OLD.student_id = 'rohan' AND EXISTS (
+      SELECT 1 FROM enrollments
+      WHERE workspace_id = OLD.workspace_id AND student_id = 'aanya' AND section_id = 'psy-alt'
+    ) BEGIN
+      SELECT RAISE(ABORT, 'second enrollment failed');
+    END;
+  `);
+  const log = t.mock.method(console, "error", () => {});
+  assert.equal((await aanya.send("api/complete", { proposalId })).status, 500);
+  assert.match(log.mock.calls[0].arguments[0].message, /second enrollment failed/);
+  const after = (await aanya.send("api/state")).data;
+  assert.deepEqual(after.result, blocked.data.result);
+  assert.deepEqual(enrollments(after), enrollments(state));
+  assert.deepEqual(after.proposal.approvals, { aanya: proposalId, rohan: proposalId });
+
+  db.exec("DROP TRIGGER fail_second_enrollment");
+  assert.equal((await aanya.send("api/complete", { proposalId })).status, 200);
+});
+
 test("eligibility, credit limit and an unrelated full section each have specific reasons", async () => {
   const eligibility = await demo("eligibility");
   const details = eligibility.state.checks.rohan.reasons.join("\n");
@@ -167,22 +256,30 @@ test("eligibility, credit limit and an unrelated full section each have specific
 });
 
 test("plain-language search resolves a course topic and the full requested slot", async () => {
-  const { aanya } = await demo();
-  const { status, data } = await aanya.send("api/search", { query: "psychology in D2+TD2" });
+  const noKey = searchConfig({});
+  const fetch = test.mock.fn();
+  const { aanya } = await demo("same", createApp({ ...noKey, fetch }));
+  const { status, data } = await aanya.send("api/search", { query: "Find psychology in D2+TD2" });
   assert.equal(status, 200);
   assert.equal(data.interpretedBy, "Built-in search");
   assert.deepEqual(data.results, [{ id: "psy-b", selectable: true, seat: "release", reasons: [] }]);
   const free = await aanya.send("api/search", { query: "free sections with Kavya Rao" });
   assert.deepEqual(free.data.results.map(({ id }) => id), ["psy-b", "psy-alt"]);
+  assert.equal(fetch.mock.callCount(), 0);
 });
 
-test("configured AI extracts preferences only, and failures fall back to built-in search", async () => {
+test("Groq extracts search preferences, and failures fall back to built-in search", async () => {
   let calls = 0;
   const model = {
-    model: "mock-model",
-    url: "http://model.test/chat/completions",
-    fetch: async (_url, request) => {
+    ...searchConfig({ GROQ_API_KEY: " test-key " }),
+    fetch: async (url, request) => {
       calls++;
+      assert.equal(url, "https://api.groq.com/openai/v1/chat/completions");
+      assert.equal(request.method, "POST");
+      assert.equal(request.headers.Authorization, "Bearer test-key");
+      const body = JSON.parse(request.body);
+      assert.equal(body.model, "openai/gpt-oss-20b");
+      assert.deepEqual(body.response_format, { type: "json_object" });
       assert.match(request.body, /never propose or validate an exchange/i);
       if (calls > 1) return new Response(null, { status: 503 });
       return Response.json({ choices: [{ message: { content: JSON.stringify({
@@ -190,7 +287,10 @@ test("configured AI extracts preferences only, and failures fall back to built-i
       }) } }] });
     },
   };
-  const workspace = await demo("clash", model);
+  const workspace = await demo("clash", createApp(model));
+  await workspace.aanya.send("api/check", { proposalId: workspace.proposalId });
+  await workspace.aanya.send("api/approval", { proposalId: workspace.proposalId, approved: true });
+  await workspace.aanya.send("api/complete", { proposalId: workspace.proposalId });
   assert.equal(calls, 0);
   const { data } = await workspace.aanya.send("api/search", { query: "a made-up phrasing" });
   assert.equal(data.interpretedBy, "AI search");

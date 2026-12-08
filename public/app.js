@@ -14,6 +14,7 @@ let workspace = localStorage.getItem("slotswap-workspace");
 let query = "";
 let searchResult = null;
 let notice = "";
+let noticeIsError = false;
 let contend = sessionStorage.getItem("slotswap-contention") === "on";
 let busy = false;
 const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("slotswap") : null;
@@ -110,7 +111,7 @@ function shell(content) {
       </div>
     </header>
     <main id="main" tabindex="-1" class="main">
-      <div class="notice" role="status" ${notice ? "" : "hidden"}>${esc(notice)}</div>
+      <div class="notice${noticeIsError ? " notice-error" : ""}" role="status" ${notice ? "" : "hidden"}>${esc(notice)}</div>
       ${content}
     </main>
   </div>`;
@@ -119,9 +120,9 @@ function shell(content) {
 function hero() {
   return `<section class="hero">
     <div class="hero-content"><div class="hero-label"><span></span> FFCS exchange lab</div>
-      <h1>Plan your next<br>slot swap.</h1>
+      <h1>Plan your next slot swap.</h1>
       <p>Compare two enrollments, check the full timetable and confirm one exchange together.</p>
-      <a class="button hero-button" href="#scenarios">Explore scenarios</a>
+      <a class="button secondary" href="#scenarios">Explore scenarios</a>
     </div>
     <div class="hero-art" aria-hidden="true">
       <div class="hero-grid"></div><span class="orb orb-one"></span><span class="orb orb-two"></span>
@@ -146,7 +147,7 @@ function sectionSummary(section, label, check) {
 
 function blockTable(blocks) {
   return `<ul class="block-list">${blocks.map(({ day, start, end, slot: code, kind }) =>
-    `<li><strong>${esc(code)}</strong><span>${esc(kind)}</span><span>${esc(day)} · ${esc(start)}–${esc(end)}</span></li>`).join("")}</ul>`;
+    `<li><strong class="block-code" data-kind="${esc(kind)}">${esc(code)}</strong><span>${esc(kind)}</span><span>${esc(day)} · ${esc(start)}–${esc(end)}</span></li>`).join("")}</ul>`;
 }
 
 function studentCard(id) {
@@ -157,8 +158,9 @@ function studentCard(id) {
   const viewer = state.viewer === id;
   const partner = studentIds.find((item) => item !== id);
   const original = state.sections[state.proposal.from[id]];
-  const verify = check?.reasons.length
-    ? `<ul class="reason-list">${check.reasons.map((reason) => `<li>${esc(reason)}</li>`).join("")}</ul>`
+  const hasConflict = Boolean(check?.reasons.length);
+  const verify = hasConflict
+    ? `<ul class="reason-list" id="conflicts-${id}">${check.reasons.map((reason) => `<li>${esc(reason)}</li>`).join("")}</ul>`
     : "";
   return `<article class="panel student-card">
     <div class="student-header">${avatar(id)}<div><h3>${esc(student.name)}</h3><p>${student.program} · ${student.register}</p></div>
@@ -168,7 +170,7 @@ function studentCard(id) {
     <div class="incoming">
       ${sectionSummary(target, finished() ? "New enrollment" : "Proposed enrollment", check)}
       ${finished() ? "" : `<label class="field-label" for="target-${id}">Incoming section</label>
-      <select id="target-${id}" data-target="${id}" ${viewer ? "" : "disabled"}>
+      <select id="target-${id}" data-target="${id}" ${viewer ? "" : "disabled"} ${hasConflict ? `aria-invalid="true" aria-describedby="conflicts-${id}"` : ""}>
         ${student.choices.map((choice) => {
           const section = state.sections[choice];
           const source = choice === state.students[partner].current ? "Partner" : "Alternate";
@@ -210,11 +212,12 @@ function reviewPanel() {
         }).join("")}
       </div>
       <div class="consent">
-        <div class="review-row"><h3>Approvals</h3>${chip(`${count} of 2`, count === 2 ? "success" : "accent")}</div>
-        ${studentIds.map((id) => `<div class="consent-person">${avatar(id)}<span>${firstName(id)}</span><strong class="${approved(id) ? "approved" : ""}">${approved(id) ? "Approved" : "Pending"}</strong></div>`).join("")}
+        <div class="review-row"><h3>Approvals</h3>${chip(`${count} of 2`, count === 2 ? "success" : "quiet")}</div>
+        ${studentIds.map((id) => `<div class="consent-person">${avatar(id)}<span>${firstName(id)}</span><strong class="${approved(id) ? "approved" : "pending"}">${approved(id) ? "Approved" : "Pending"}</strong></div>`).join("")}
       </div>
       ${finished() ? '<a href="#scenarios" class="button primary full">Load a scenario</a>' : viewer ? `
-        <button id="approval" class="button secondary full" data-action="approval" ${valid ? "" : "disabled"}>${approved(viewer) ? "Withdraw your approval" : "Approve as " + firstName(viewer)}</button>
+        <button id="check" class="text-button" data-action="check">Recheck swap</button>
+        <button id="approval" class="button secondary full" data-action="approval" ${valid || approved(viewer) ? "" : "disabled"}>${approved(viewer) ? "Withdraw your approval" : "Approve as " + firstName(viewer)}</button>
         <div class="contention-control"><label><input id="contention" type="checkbox" ${contend && state.canSimulate ? "checked" : ""} ${state.canSimulate ? "" : "disabled"}> Simulate a competing claim</label></div>
         <button id="complete" class="button primary full" data-action="complete" ${valid ? "" : "disabled"}>Complete exchange</button>
         <p class="review-note">Both approvals are required. Changing either section clears them.</p>` :
@@ -263,7 +266,7 @@ function searchPage() {
       ${state.viewer ? `<div class="search-examples"><button class="text-button" data-action="example" data-id="psychology in D2+TD2">Psychology in D2+TD2</button><button class="text-button" data-action="example" data-id="free sections with Kavya Rao">Free sections with Kavya Rao</button></div>` : '<p>Choose a demo account to search for its exchange.</p>'}
     </section>
     ${searchResult ? `<section class="search-results" aria-labelledby="results-heading">
-      <div class="section-heading"><h2 id="results-heading">${results.length} ${results.length === 1 ? "section" : "sections"} found</h2>${chip(searchResult.interpretedBy, "accent")}</div>
+      <div class="section-heading"><h2 id="results-heading">${results.length} ${results.length === 1 ? "section" : "sections"} found</h2>${chip(searchResult.interpretedBy)}</div>
       ${results.length ? results.map(({ id, selectable, seat, reasons }) => {
         const section = state.sections[id];
         const selected = state.proposal.targets[state.viewer] === id && !finished();
@@ -309,6 +312,7 @@ async function perform(action, id) {
   if (busy) return;
   busy = true;
   notice = "";
+  noticeIsError = false;
   const proposalId = state.proposal.id;
   app.setAttribute("aria-busy", "true");
   try {
@@ -345,6 +349,10 @@ async function perform(action, id) {
         channel?.postMessage(workspace);
         break;
       }
+      case "check":
+        updateState(await api("check", { proposalId }));
+        notice = "Swap checks refreshed.";
+        break;
       case "approval": {
         const approve = !approved(state.viewer);
         updateState(await api("approval", { approved: approve, proposalId }));
@@ -364,6 +372,7 @@ async function perform(action, id) {
     }
   } catch (error) {
     notice = error.message;
+    noticeIsError = true;
     if (error.status === 401 || error.status === 409) await refresh().catch(() => {});
   } finally {
     busy = false;
