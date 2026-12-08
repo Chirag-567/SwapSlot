@@ -9,11 +9,14 @@ export class ExchangeError extends Error {
 }
 
 function proposal(enrollments, targets) {
-  return { id: randomUUID(), from: { ...enrollments }, targets: { ...targets }, approvals: {} };
+  const from = Object.fromEntries(studentIds.map((id) => [id, enrollments[id]]));
+  return { id: randomUUID(), from, targets: { ...targets }, approvals: {} };
 }
 
 export function createExchange(scenario = "same") {
-  if (!Object.hasOwn(scenarios, scenario)) throw new ExchangeError("Choose a demo scenario.", 400);
+  if (typeof scenario !== "string" || !Object.hasOwn(scenarios, scenario)) {
+    throw new ExchangeError("Choose a demo scenario.", 400);
+  }
   const { enrollments, targets } = scenarios[scenario];
   return { scenario, enrollments: { ...enrollments }, proposal: proposal(enrollments, targets), result: null };
 }
@@ -61,6 +64,9 @@ export function validate(state, targets = state.proposal.targets) {
     const retainedCredits = student.timetable.reduce((sum, course) => sum + course.credits, 0);
     const currentCredits = retainedCredits + current.credits;
     const reasons = [];
+    if (current.id !== state.proposal.from[id]) {
+      reasons.push("Your original enrollment changed after this proposal was created.");
+    }
     let proposedCredits = null;
     let seat = null;
     const partnerSection = sections[state.enrollments[partnerId]];
@@ -118,7 +124,11 @@ export function changeTarget(state, studentId, sectionId, proposalId) {
 }
 
 function requireOpenProposal(state, proposalId) {
+  requireCurrentProposal(state, proposalId);
   if (state.result?.status === "completed") throw new ExchangeError("This exchange has already completed. Load a scenario to start again.");
+}
+
+export function requireCurrentProposal(state, proposalId) {
   if (proposalId !== state.proposal.id) throw new ExchangeError("The proposal changed. Review the current sections before continuing.");
 }
 
@@ -146,12 +156,13 @@ function failed(state, reason, events, studentId = null) {
 }
 
 export function complete(state, proposalId, contend = false) {
-  requireOpenProposal(state, proposalId);
+  requireCurrentProposal(state, proposalId);
+  if (state.result?.status === "completed") return true;
   const plan = state.proposal;
-  const checks = validate(state);
   if (studentIds.some((id) => state.enrollments[id] !== plan.from[id])) {
     return failed(state, "An original enrollment changed after this proposal was created.", []);
   }
+  const checks = validate(state);
   if (Object.values(checks).some(({ reasons }) => reasons.length)) {
     return failed(state, "Schedule or seat checks blocked the exchange.", []);
   }
@@ -164,19 +175,18 @@ export function complete(state, proposalId, contend = false) {
     return failed(state, "Choose a proposal that depends on a partner releasing a full section.", []);
   }
 
-  // All releases, claims and enrollments happen on the draft. Publish the new seat
-  // ledger only after both enrollments succeed. The caller runs this synchronously.
+  // Stage the releases and incoming seats before the caller writes the new enrollments.
   const draft = { ...state.enrollments };
   for (const id of studentIds) delete draft[id];
   const events = ["Both original seats were released in the transaction draft."];
   const order = contestedStudent ? [partnerOf(contestedStudent), contestedStudent] : studentIds;
   for (const id of order) {
     const target = sections[plan.targets[id]];
-    if (id === contestedStudent) {
-      draft.thirdStudent = target.id;
+    const competingClaim = id === contestedStudent ? 1 : 0;
+    if (competingClaim) {
       events.push(`A third student claimed the released seat in ${target.code} · ${slots(target)}.`);
     }
-    if (freeSeats(draft, target.id) < 1) {
+    if (freeSeats(draft, target.id) - competingClaim < 1) {
       events.push("Rolled back every tentative release, claim and enrollment. Both original enrollments were preserved.");
       return failed(state, `${students[id].name} could not take ${target.code} · ${slots(target)} because the last seat was claimed.`, events, id);
     }

@@ -4,27 +4,39 @@ SlotSwap is a local two-student FFCS exchange simulator for VIT Chennai. The acc
 
 ## Run locally
 
-Use Node.js 22 or later. Open Terminal in this folder and run:
+Use Node.js 22.16+ on the 22.x line, or Node.js 24 or later. Open Terminal in this folder and run:
 
 ```sh
 npm start
 ```
 
-Keep the Terminal window open and visit the URL it prints, usually http://127.0.0.1:4173. Set `PORT` to use a different port. The server binds to loopback. Both accounts share one workspace in the same browser profile and can be used in one tab by switching accounts, or in two tabs. The demo resets when the server restarts. Separate browser profiles start independent workspaces.
+Keep the Terminal window open and visit the URL it prints, usually http://127.0.0.1:4173. Set `PORT` to use a different port. The server binds to loopback. Both accounts share one workspace in the same browser profile. Switch accounts in one tab or sign in to each account in a separate tab. Separate browser profiles start independent workspaces.
+
+SQLite saves each workspace’s proposals, approvals and enrollments in `.slotswap.sqlite` in the project folder. The file is created on startup and the workspace survives server restarts. Set `SLOTSWAP_DB_PATH` to use another file. Use **Scenario lab** to reset the current workspace for both accounts.
 
 ## Try an exchange
 
 1. Select **Aanya Sharma** or **Rohan Menon** under **Demo accounts**. Each sign-in gets its own demo session.
 2. Use **Scenario lab** to load a sample. Each student can select their incoming section in **Exchange planner**. The choices include the partner’s section and sections of the same course taught by the partner’s faculty.
-3. Review each student’s full slot combination, incoming time blocks and remaining timetable. A full partner section is listed as **Seat after release** if the proposal releases the seat it needs.
+3. Review each student’s full slot combination, incoming time blocks and remaining timetable. Use **Recheck swap** to fetch fresh checks from the server. A full partner section is listed as **Seat after release** if the proposal releases the seat it needs.
 4. Approve from each account. Each approval is bound to the proposal ID and its original and incoming sections. A change to either incoming section creates a new proposal and clears both approvals.
-5. Select **Complete exchange**. For the **Seat contention** scenario, the competing-claim option starts checked. The app tentatively releases both seats, stages one enrollment and simulates a third student taking the other seat. It then discards the entire draft, including the claim, and reports that both original enrollments were preserved. Uncheck **Simulate a competing claim** and retry the same approved proposal to commit both enrollments.
+5. Select **Complete exchange**. For the **Seat contention** scenario, the competing-claim option starts checked. The app tentatively releases both seats, stages one enrollment and simulates a third student taking the other seat. It then discards the entire draft, including the claim, and reports that both original enrollments were preserved. Uncheck **Simulate a competing claim** and retry the same approved proposal to commit both enrollments. Repeating a successful request returns the saved result.
 
-Open **Section search** and try `psychology in D2+TD2`. The built-in parser supports course titles, course codes, faculty names and slot combinations.
+Open **Section search** and try `Find psychology in D2+TD2`. The built-in parser supports course titles, course codes, faculty names and slot combinations.
 
-## Optional model for search
+## Swap endpoints
 
-Configure `SLOTSWAP_SEARCH_MODEL` and `SLOTSWAP_MODEL_URL` to use a model through an OpenAI-compatible chat-completions endpoint that supports JSON object responses. Set `SLOTSWAP_MODEL_KEY` if the endpoint requires a bearer token. Supply these in the server environment. Without that configuration, or if the endpoint fails, the built-in parser handles searches.
+Sign in with `POST /api/signin` and pass the returned token in the `Authorization: Bearer <token>` header. Include the active `proposalId` from `GET /api/state` in each JSON request.
+
+| Endpoint | Request | Behavior |
+| --- | --- | --- |
+| `POST /api/check` | `{ "proposalId": "…" }` | Runs the schedule, eligibility and seat checks for both students. |
+| `POST /api/approval` | `{ "proposalId": "…", "approved": true }` | Records the signed-in student’s approval. Use `false` to withdraw it. |
+| `POST /api/complete` | `{ "proposalId": "…" }` | Rechecks and commits both enrollments in one SQLite transaction. The same active proposal ID can be retried safely. Add `"contend": true` to simulate a competing claim. |
+
+## Groq AI search
+
+To enable AI search, set `GROQ_API_KEY` in the backend environment and run `npm start`. The backend uses Groq’s Chat Completions API at `https://api.groq.com/openai/v1` and defaults to `openai/gpt-oss-20b`. Set `SLOTSWAP_SEARCH_MODEL` to use another Groq model that supports JSON mode. Search falls back to the built-in keyword parser when the key is absent, the request fails or times out, or the response is invalid.
 
 The model receives only the search text and mock catalog metadata and returns search preferences. The server applies the timetable, eligibility, credit, inventory, consent and commit rules deterministically. Keep model credentials in the server environment.
 
@@ -34,7 +46,7 @@ The model receives only the search text and mock catalog metadata and returns se
 npm test
 ```
 
-The tests cover same-course and cross-code exchanges, alternates for both students, tutorial and lab clashes, missing and stale approvals, competing requests, seat contention and rollback, eligibility and credit limits, search and model fallback, session isolation, and HTTP asset serving.
+The tests cover same-course and cross-code exchanges, alternate slots, tutorial and lab clashes, missing and stale approvals, competing seat claims, SQLite rollback, duplicate execution requests, database reopen, eligibility and credit limits, search and model fallback, session isolation, and HTTP asset serving.
 
 ## Future VIT-approved integration
 

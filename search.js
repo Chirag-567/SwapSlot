@@ -9,6 +9,14 @@ const words = (text) => text.toLowerCase().match(/[a-z0-9]+/g) ?? [];
 const stopWords = new Set(words("a an the i me can could please want would like find show search look for in on at with by taught dr professor prof slot slots section sections course courses elective electives any available open free seats seat only plus and to of introduction"));
 const unique = (items) => [...new Set(items)];
 
+export function searchConfig(env = process.env) {
+  return {
+    key: env.GROQ_API_KEY?.trim(),
+    model: env.SLOTSWAP_SEARCH_MODEL?.trim() || "openai/gpt-oss-20b",
+    url: "https://api.groq.com/openai/v1/chat/completions",
+  };
+}
+
 export function parsePreferences(query) {
   const tokens = words(query);
   const normalized = tokens.join(" ");
@@ -30,11 +38,9 @@ function recognizedValues(values, allowed) {
 }
 
 async function interpretWithModel(query, config) {
-  const headers = { "Content-Type": "application/json" };
-  if (config.key) headers.Authorization = `Bearer ${config.key}`;
   const response = await (config.fetch ?? fetch)(config.url, {
     method: "POST",
-    headers,
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${config.key}` },
     signal: AbortSignal.timeout(5000),
     body: JSON.stringify({
       model: config.model,
@@ -62,8 +68,8 @@ async function interpretWithModel(query, config) {
 }
 
 export async function search(query, config = {}) {
-  let preferences = parsePreferences(query);
-  if (query && config.model && config.url) {
+  const preferences = parsePreferences(query);
+  if (query && config.key && config.model && config.url) {
     try {
       const interpreted = await interpretWithModel(query, config);
       return { preferences: interpreted, interpretedBy: "AI search" };
