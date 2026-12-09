@@ -1,4 +1,7 @@
 const app = document.querySelector("#app");
+const THEME_KEY = "slotswap-theme";
+const themeQuery = window.matchMedia?.("(prefers-color-scheme: dark)");
+const themeMeta = document.querySelector('meta[name="theme-color"]');
 const studentIds = ["aanya", "rohan"];
 const pages = {
   exchange: { title: "Exchange planner", symbol: "⇄" },
@@ -17,7 +20,36 @@ let notice = "";
 let noticeIsError = false;
 let contend = sessionStorage.getItem("slotswap-contention") === "on";
 let busy = false;
+let theme = resolveTheme();
 const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("slotswap") : null;
+
+function storedTheme() {
+  const saved = localStorage.getItem(THEME_KEY);
+  return saved === "dark" || saved === "light" ? saved : null;
+}
+
+function resolveTheme() {
+  return storedTheme() ?? (themeQuery?.matches ? "dark" : "light");
+}
+
+function syncThemeControl() {
+  const toggle = document.getElementById("theme-toggle");
+  if (!toggle) return;
+  const isDark = theme === "dark";
+  const title = isDark ? "Switch to light mode" : "Switch to dark mode";
+  toggle.setAttribute("aria-checked", String(isDark));
+  toggle.title = title;
+}
+
+function applyTheme(next, persist = false) {
+  theme = next;
+  document.documentElement.dataset.theme = next;
+  if (themeMeta) themeMeta.content = next === "dark" ? "#122b25" : "#183d35";
+  if (persist) localStorage.setItem(THEME_KEY, next);
+  syncThemeControl();
+}
+
+applyTheme(theme);
 
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
@@ -89,6 +121,17 @@ function account(id) {
   </button>`;
 }
 
+function themeButton() {
+  const isDark = theme === "dark";
+  const title = isDark ? "Switch to light mode" : "Switch to dark mode";
+  return `<div class="theme-control">
+    <label class="theme-label" for="theme-toggle">Dark mode</label>
+    <button id="theme-toggle" class="theme-toggle" type="button" role="switch" data-action="theme" aria-checked="${isDark}" aria-label="Dark mode" title="${title}">
+      <span class="lever-knob" aria-hidden="true"></span>
+    </button>
+  </div>`;
+}
+
 function shell(content) {
   const viewer = state.viewer;
   return `<aside class="sidebar">
@@ -106,8 +149,11 @@ function shell(content) {
   <div class="workspace">
     <header class="topbar">
       <div class="breadcrumb"><span>Workspace</span><span aria-hidden="true">/</span><strong>${pages[page].title}</strong></div>
-      <div class="top-profile">
-        ${viewer ? `${avatar(viewer)}<span>Signed in as <strong>${firstName(viewer)}</strong></span>` : '<span class="dot"></span><span>Demo preview</span>'}
+      <div class="topbar-actions">
+        ${themeButton()}
+        <div class="top-profile">
+          ${viewer ? `${avatar(viewer)}<span>Signed in as <strong>${firstName(viewer)}</strong></span>` : '<span class="dot"></span><span>Demo preview</span>'}
+        </div>
       </div>
     </header>
     <main id="main" tabindex="-1" class="main">
@@ -382,7 +428,13 @@ async function perform(action, id) {
 
 app.addEventListener("click", (event) => {
   const button = event.target.closest("button[data-action]");
-  if (button) perform(button.dataset.action, button.dataset.id);
+  if (button) {
+    if (button.dataset.action === "theme") {
+      applyTheme(theme === "dark" ? "light" : "dark", true);
+      return;
+    }
+    perform(button.dataset.action, button.dataset.id);
+  }
   const link = event.target.closest("[data-timetable]");
   if (link) {
     event.preventDefault();
@@ -430,6 +482,12 @@ async function refreshShared() {
 
 if (channel) channel.onmessage = (event) => { if (event.data === workspace) refreshShared(); };
 window.addEventListener("focus", refreshShared);
+window.addEventListener("storage", (event) => {
+  if (event.key === THEME_KEY) applyTheme(resolveTheme());
+});
+themeQuery?.addEventListener("change", () => {
+  if (!storedTheme()) applyTheme(resolveTheme());
+});
 
 try {
   await refresh();

@@ -28,15 +28,17 @@ Open **Section search** and try `Find psychology in D2+TD2`. The built-in parser
 
 Sign in with `POST /api/signin` and pass the returned token in the `Authorization: Bearer <token>` header. Include the active `proposalId` from `GET /api/state` in each JSON request.
 
-| Endpoint | Request | Behavior |
-| --- | --- | --- |
-| `POST /api/check` | `{ "proposalId": "…" }` | Runs the schedule, eligibility and seat checks for both students. |
-| `POST /api/approval` | `{ "proposalId": "…", "approved": true }` | Records the signed-in student’s approval. Use `false` to withdraw it. |
-| `POST /api/complete` | `{ "proposalId": "…" }` | Rechecks and commits both enrollments in one SQLite transaction. The same active proposal ID can be retried safely. Add `"contend": true` to simulate a competing claim. |
+| Endpoint             | Request                                   | Behavior                                                                                                                                                                 |
+| -------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `POST /api/check`    | `{ "proposalId": "…" }`                   | Runs the schedule, eligibility and seat checks for both students.                                                                                                        |
+| `POST /api/approval` | `{ "proposalId": "…", "approved": true }` | Records the signed-in student’s approval. Use `false` to withdraw it.                                                                                                    |
+| `POST /api/complete` | `{ "proposalId": "…" }`                   | Rechecks and commits both enrollments in one SQLite transaction. The same active proposal ID can be retried safely. Add `"contend": true` to simulate a competing claim. |
 
 ## Groq AI search
 
-To enable AI search, set `GROQ_API_KEY` in the backend environment and run `npm start`. The backend uses Groq’s Chat Completions API at `https://api.groq.com/openai/v1` and defaults to `openai/gpt-oss-20b`. Set `SLOTSWAP_SEARCH_MODEL` to use another Groq model that supports JSON mode. Search falls back to the built-in keyword parser when the key is absent, the request fails or times out, or the response is invalid.
+For local development, create a `.env` file from `.env.example` and fill in `GROQ_API_KEY`. Git ignores `.env`, and `npm start` loads it when present. For a hosted app, set `GROQ_API_KEY` in the host’s secret settings. An environment variable already set by the shell or host takes precedence over the file.
+
+The backend uses Groq’s Chat Completions API at `https://api.groq.com/openai/v1` and defaults to `openai/gpt-oss-20b`. Set `SLOTSWAP_SEARCH_MODEL` to use another Groq model that supports JSON mode. Search falls back to the built-in keyword parser when the key is absent, the request fails or times out, or the response is invalid.
 
 The model receives only the search text and mock catalog metadata and returns search preferences. The server applies the timetable, eligibility, credit, inventory, consent and commit rules deterministically. Keep model credentials in the server environment.
 
