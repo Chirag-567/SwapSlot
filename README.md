@@ -1,6 +1,6 @@
 # SlotSwap
 
-SlotSwap is a local two-student FFCS exchange simulator for VIT Chennai. The accounts, course codes, faculty, timetables, eligibility rules, credit limits and seat counts are mock fixtures. The demo uses one Node.js process and browser JavaScript, with no package dependencies.
+SlotSwap is a two-student FFCS exchange simulator for VIT Chennai. The accounts, course codes, faculty, timetables, eligibility rules, credit limits and seat counts are mock fixtures. Its original local browser app uses one Node.js process and browser JavaScript, with no package dependencies. A Streamlit entry point is included for hosted deployment.
 
 ## Run locally
 
@@ -13,6 +13,10 @@ npm start
 Keep the Terminal window open and visit the URL it prints, usually http://127.0.0.1:4173. Set `PORT` to use a different port. The server binds to loopback. Both accounts share one workspace in the same browser profile. Switch accounts in one tab or sign in to each account in a separate tab. Separate browser profiles start independent workspaces.
 
 SQLite saves each workspace’s proposals, approvals and enrollments in `.slotswap.sqlite` in the project folder. The file is created on startup and the workspace survives server restarts. Set `SLOTSWAP_DB_PATH` to use another file. Use **Scenario lab** to reset the current workspace for both accounts.
+
+## Deploy the Streamlit app
+
+This repository also includes a Streamlit version of the demo. On Streamlit Community Cloud, choose this repository and set **Main file path** to `streamlit_app.py` (the file is in the repository root). Streamlit installs the dependency from `requirements.txt`; no secrets are needed for the mock demo. The existing Node.js app can still be run locally with `npm start`.
 
 ## Try an exchange
 
