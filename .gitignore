@@ -1,1 +1,4 @@
 /.slotswap.sqlite*
+.env
+.env.*
+!.env.example
